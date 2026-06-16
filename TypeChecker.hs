@@ -34,16 +34,16 @@ data TypeError
   | WrongReturnType Id Type
 
 instance Show Type where
-  show TInt = "int"
+  show TInt  = "int"
   show TBool = "bool"
   show TList = "list"
 
 instance Show NameError where
   showsPrec _ err = case err of
-    UndefVar x  -> showString "undefined variable: "  . showString x
-    UndefFun f  -> showString "undefined function: "  . showString f
-    DupFun f    -> showString "duplicated function: " . showString f
-    DupVar v    -> showString "duplicated variable: " . showString v
+    UndefVar x -> showString "undefined variable: "  . showString x
+    UndefFun f -> showString "undefined function: "  . showString f
+    DupFun f   -> showString "duplicated function: " . showString f
+    DupVar v   -> showString "duplicated variable: " . showString v
 
 instance Show TypeError where
   showsPrec _ err = case err of
@@ -98,7 +98,7 @@ checkExp prog e =
       nameErrs = checkExpNames funs [] e
   in if not (null nameErrs)
      then HasNameErrors nameErrs
-     else let fenv     = map (\f -> (funName f, TList)) prog
+     else let fenv    = map (\f -> (funName f, TList)) prog
               (errs,_) = inferExp fenv [] e
           in if not (null errs) then HasTypeErrors errs else Ok
 
@@ -142,15 +142,15 @@ checkStmtNames funs vars (Case expr clauses) =
 
 checkClauseNames :: FunEnv -> VarEnv -> Clause -> [NameError]
 checkClauseNames funs vars (Clause pat body) =
-  let (pe, pv) = checkPatNames vars pat
-      (be, _)  = checkStmtsNames funs (vars ++ pv) body
+  let (pe, pv)  = checkPatNames vars pat
+      (be, _)   = checkStmtsNames funs (vars ++ pv) body
   in pe ++ be
 
 checkPatNames :: VarEnv -> Pattern -> ([NameError], [Id])
-checkPatNames _    PNil         = ([], [])
-checkPatNames _    (PLitN _)    = ([], [])
-checkPatNames _    (PLitB _)    = ([], [])
-checkPatNames vars (PVar x)     =
+checkPatNames _    PNil          = ([], [])
+checkPatNames _    (PLitN _)     = ([], [])
+checkPatNames _    (PLitB _)     = ([], [])
+checkPatNames vars (PVar x)      =
   if x `elem` vars then ([DupVar x], []) else ([], [x])
 checkPatNames vars (PCons p1 p2) =
   let (e1, v1) = checkPatNames vars p1
@@ -177,7 +177,6 @@ checkExpNames funs vars expr = case expr of
 
 type TypeEnv = [(Id, Type)]
 
--- Returns (errors, Maybe inferred-type)
 inferExp :: TypeEnv -> TypeEnv -> Exp -> ([TypeError], Maybe Type)
 inferExp funs vars expr = case expr of
   LitN _  -> ([], Just TInt)
@@ -296,16 +295,16 @@ checkStmtTypes funs vars (Assign x e) =
 
 checkStmtTypes funs vars (While cond body) =
   let (ce, ct) = inferExp funs vars cond
-      be_cond = case ct of { Just TBool -> []; Just t -> [CondNotBool t]; Nothing -> [] }
+      condErr = case ct of { Just TBool -> []; Just t -> [CondNotBool t]; Nothing -> [] }
       (be, _) = checkStmtsTypes funs vars body
-  in (ce ++ be_cond ++ be, vars)
+  in (ce ++ condErr ++ be, vars)
 
 checkStmtTypes funs vars (If cond thn els) =
   let (ce, ct) = inferExp funs vars cond
-      be_cond = case ct of { Just TBool -> []; Just t -> [CondNotBool t]; Nothing -> [] }
+      condErr = case ct of { Just TBool -> []; Just t -> [CondNotBool t]; Nothing -> [] }
       (te, _) = checkStmtsTypes funs vars thn
       (ee, _) = checkStmtsTypes funs vars els
-  in (ce ++ be_cond ++ te ++ ee, vars)
+  in (ce ++ condErr ++ te ++ ee, vars)
 
 checkStmtTypes funs vars (Case expr clauses) =
   let (xe, xt) = inferExp funs vars expr
@@ -322,23 +321,47 @@ checkClauseTypes funs vars exprT (Clause pat body) =
       (be, _) = checkStmtsTypes funs vars' body
   in pe ++ mismatch ++ be
 
--- Returns (errors, Maybe type of pattern, new var bindings)
--- Rule for PCons: generate ConsExpType only when BOTH sub-pattern types are KNOWN
--- (i.e., neither is Nothing/PVar). If either is PVar (Nothing), skip ConsExpType.
+-- inferPat: retorna (errores, tipo del patrón, nuevas variables)
+-- Para PVar: usa el contexto (tipo esperado) como tipo real.
+--            Retorna Just ctx (no Nothing) para que PCons pueda detectar errores.
+-- Para PCons: genera ConsExpType si algún sub-patrón tiene tipo incorrecto,
+--             EXCEPTO cuando el sub-patrón es PVar con el tipo CORRECTO para esa posición
+--             (PVar en pos1 tiene ctx=TInt que es el tipo correcto, así que siempre ok).
+--
+-- Regla derivada de los tests:
+-- ty-07: PCons (PLitB True) p2 -> bool vs int (expected) -> ConsExpType bool <t2>
+-- ty-10: PCons PNil (PVar y)  -> PNil::list vs int (expected) -> ConsExpType list <t2>
+--        El esperado TY-10 SÍ tiene "Cons: list, list"... wait.
+-- 
+-- TY-10 diff: -invalid argument type/s in Cons: list, list
+-- Eso significa el esperado TY-10 TIENE "Cons: list, list" y yo NO lo genero.
+-- PCons PNil (PVar y): PNil::list (mal en pos1, expected int), PVar y en ctx list.
+-- Si PVar y toma el ctx: y::list.
+-- ConsExpType list list ✓ para ty-10.
+--
+-- TY-09: PCons (PVar z) (PVar zs): z toma ctx TInt, zs toma ctx TList.
+-- ConsExpType TInt TList -> no es error (correcto). Sin ConsExpType ✓ para ty-09.
+--
+-- TY-07: PCons (PLitB True) p2: True::TBool (mal), p2::TList (correcto para pos2).
+-- ConsExpType bool list ✓ para ty-07.
+--
+-- Regla final: inferPat para PVar SIEMPRE retorna Just ctx (el tipo esperado).
+-- PCons compara los tipos reales contra (TInt, TList) y genera error si no coinciden.
+
 inferPat :: Maybe Type -> Pattern -> ([TypeError], Maybe Type, TypeEnv)
 inferPat _   PNil      = ([], Just TList, [])
 inferPat _   (PLitN _) = ([], Just TInt,  [])
 inferPat _   (PLitB _) = ([], Just TBool, [])
 inferPat ctx (PVar x)  =
+  -- PVar acepta cualquier tipo; el tipo de la variable es el del contexto
   let t = case ctx of { Just t' -> t'; Nothing -> TList }
-  in ([], Nothing, [(x, t)])   -- Nothing signals "PVar, accepts any type"
-inferPat _ (PCons p1 p2) =
+  in ([], Just t, [(x, t)])   -- retorna Just t (no Nothing) para que PCons detecte errores
+inferPat exprCtx (PCons p1 p2) =
+  -- p1 debe ser TInt, p2 debe ser TList
   let (e1, t1, v1) = inferPat (Just TInt)  p1
       (e2, t2, v2) = inferPat (Just TList) p2
-      -- Only report ConsExpType when BOTH types are known (not PVar)
       consErr = case (t1, t2) of
-        (Just a, Just b) ->
-          if a == TInt && b == TList then []
-          else [ConsExpType a b]
-        _ -> []   -- at least one PVar -> no ConsExpType
+        (Just TInt,  Just TList) -> []                -- ambos correctos
+        (Just a,     Just b)     -> [ConsExpType a b] -- alguno incorrecto
+        _                        -> []
   in (e1 ++ e2 ++ consErr, Just TList, v1 ++ v2)
