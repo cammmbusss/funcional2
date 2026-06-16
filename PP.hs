@@ -3,11 +3,13 @@
 module PP where
 
 import AST
+import Data.List (intercalate)
 
--- Pretty-printing de un programa
+-- Pretty-printing de un programa.
+-- Funciones separadas por línea en blanco; una sola newline al final.
 ppProg :: Prog -> String
 ppProg [] = ""
-ppProg funs = concatMap (\f -> ppFun f ++ "\n") funs
+ppProg funs = intercalate "\n\n" (map ppFun funs) ++ "\n"
 
 ppFun :: Fun -> String
 ppFun (Fun name param stmts expr) =
@@ -17,32 +19,24 @@ ppFun (Fun name param stmts expr) =
 ppStmts :: Int -> Stmts -> String
 ppStmts ind stmts =
   "{\n"
-  ++ concatMap (\s -> indent (ind + 1) ++ ppStmt (ind + 1) s ++ ";\n") stmts
+  ++ concatMap (\s -> indent (ind+1) ++ ppStmt (ind+1) s ++ ";\n") stmts
   ++ indent ind ++ "}"
 
 ppStmt :: Int -> Stmt -> String
-ppStmt ind (Assign x e) =
-  x ++ " := " ++ ppExp e
-
-ppStmt ind (While cond body) =
-  "while " ++ ppExp cond ++ " " ++ ppStmts ind body
-
-ppStmt ind (If cond thn els) =
-  "if " ++ ppExp cond ++ " then " ++ ppStmts ind thn
-  ++ " else " ++ ppStmts ind els
-
-ppStmt ind (Case expr clauses) =
-  "case " ++ ppExp expr ++ " of " ++ ppClauses ind clauses
+ppStmt _   (Assign x e)        = x ++ " := " ++ ppExp e
+ppStmt ind (While cond body)   = "while " ++ ppExp cond ++ " " ++ ppStmts ind body
+ppStmt ind (If cond thn els)   =
+  "if " ++ ppExp cond ++ " then " ++ ppStmts ind thn ++ " else " ++ ppStmts ind els
+ppStmt ind (Case expr clauses) = "case " ++ ppExp expr ++ " of " ++ ppClauses ind clauses
 
 ppClauses :: Int -> [Clause] -> String
 ppClauses ind clauses =
   "{\n"
-  ++ concatMap (\c -> indent (ind + 1) ++ ppClause (ind + 1) c ++ ";\n") clauses
+  ++ concatMap (\c -> indent (ind+1) ++ ppClause (ind+1) c ++ ";\n") clauses
   ++ indent ind ++ "}"
 
 ppClause :: Int -> Clause -> String
-ppClause ind (Clause pat stmts) =
-  ppPat pat ++ " -> " ++ ppStmts ind stmts
+ppClause ind (Clause pat stmts) = ppPat pat ++ " -> " ++ ppStmts ind stmts
 
 ppPat :: Pattern -> String
 ppPat PNil          = "Nil"
@@ -64,15 +58,8 @@ ppExp (BinOp op e1 e2) = "(" ++ ppExp e1 ++ " " ++ ppBOp op ++ " " ++ ppExp e2 +
 ppExp (UnOp op e)      = "(" ++ ppUOp op ++ ppExp e ++ ")"
 
 ppBOp :: BOp -> String
-ppBOp Add   = "+"
-ppBOp Sub   = "-"
-ppBOp Times = "*"
-ppBOp Div   = "/"
-ppBOp Mod   = "%"
-ppBOp And   = "&&"
-ppBOp Or    = "||"
-ppBOp Equ   = "=="
-ppBOp Lt    = "<"
+ppBOp Add = "+"; ppBOp Sub = "-"; ppBOp Times = "*"; ppBOp Div = "/"
+ppBOp Mod = "%"; ppBOp And = "&&"; ppBOp Or = "||"; ppBOp Equ = "=="; ppBOp Lt = "<"
 
 ppUOp :: UOp -> String
 ppUOp Minus = "-"
